@@ -1,6 +1,7 @@
 // MWEJUSTWO backend: registration, directory, M-Pesa STK push, chairman admin.
 const express = require('express'), cors = require('cors'), fs = require('fs'), path = require('path'), crypto = require('crypto');
 const app = express(); app.use(cors()); app.use(express.json({ limit: '8mb' }));
+app.get('/constitution.html', (req, res, next) => { const c = db && db.constitution && db.constitution.current; if (!c) return next(); res.setHeader('Cache-Control', 'no-cache'); res.type('html').send(renderConstitutionPage(c)); });
 app.use(express.static(path.join(__dirname, 'public')));
 // Lets the Android app (APK) open full screen without a browser bar: paste the JSON from PWABuilder into the ASSETLINKS_JSON setting in Render.
 app.get('/.well-known/assetlinks.json', (_, res) => process.env.ASSETLINKS_JSON ? res.type('json').send(process.env.ASSETLINKS_JSON) : res.sendStatus(404));
@@ -23,7 +24,7 @@ const sb = async (p, opts = {}) => {
 let db = { members: [], payments: [], cases: [] };
 // Fill in anything missing so older data (or an older backup) still works with the current code.
 function normalizeDb() {
-  db.members = db.members || []; db.payments = db.payments || []; db.cases = db.cases || []; db.certNames = db.certNames || []; db.posts = db.posts || []; db.ledger = db.ledger || []; db.postImgs = db.postImgs || []; db.idNames = db.idNames || []; db.leaders = db.leaders || DEFAULT_LEADERS; db.audit = db.audit || []; db.settings = db.settings || {}; db.caseRequests = db.caseRequests || []; db.caseRequests = db.caseRequests || []; db.caseRequests = db.caseRequests || [];
+  db.members = db.members || []; db.payments = db.payments || []; db.cases = db.cases || []; db.certNames = db.certNames || []; db.posts = db.posts || []; db.ledger = db.ledger || []; db.postImgs = db.postImgs || []; db.idNames = db.idNames || []; db.leaders = db.leaders || DEFAULT_LEADERS; db.audit = db.audit || []; db.settings = db.settings || {}; db.constitution = db.constitution || { current: null, history: [] }; db.caseRequests = db.caseRequests || []; db.caseRequests = db.caseRequests || []; db.caseRequests = db.caseRequests || [];
   let newIds = false; db.leaders.forEach(l => { if (!l.id) { l.id = crypto.randomUUID(); newIds = true; } }); if (newIds) save();
 }
 async function loadDb() {
@@ -488,6 +489,73 @@ app.post('/api/admin/settings/joincode', admin('chairman'), (req, res) => {
   db.settings.joinCode = code; audit(req, 'joincode', { on: !!code }); save(); res.json({ ok: true, joinCode: code });
 });
 
+// --- Constitution: the Chairman can amend it in the app. Every change is kept as a numbered version with a note, and any
+// earlier version can be restored. Until the first edit, the original constitution.html page is shown unchanged.
+function escHtml(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+// Plain text with light markup -> safe HTML. "# " heading, "## " smaller heading, "- " bullet, blank line = new paragraph, **bold**.
+// Everything typed is escaped first, so nothing typed here can run as code on members' phones.
+function constitutionBody(text) {
+  const inline = s => escHtml(s).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+  const out = []; let list = null, para = [];
+  const flushList = () => { if (list) { out.push('<ul>' + list.map(x => '<li>' + inline(x) + '</li>').join('') + '</ul>'); list = null; } };
+  const flushPara = () => { if (para.length) { out.push('<p>' + para.map(inline).join('<br>') + '</p>'); para = []; } };
+  for (const raw of String(text || '').replace(/\r/g, '').split('\n')) {
+    const line = raw.trimEnd(); let m;
+    if (!line.trim()) { flushPara(); }   // a blank line ends a paragraph, but a bullet list carries on across it
+    else if ((m = /^(#{1,3})\s+(.*)$/.exec(line))) { flushPara(); flushList(); const n = m[1].length + 1; out.push('<h' + n + '>' + inline(m[2]) + '</h' + n + '>'); }
+    else if ((m = /^[-*]\s+(.*)$/.exec(line))) { flushPara(); (list = list || []).push(m[1]); }
+    else { flushList(); para.push(line.trim()); }
+  }
+  flushPara(); flushList(); return out.join('\n');
+}
+function renderConstitutionPage(c) {
+  return '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MWEJUSTWO Constitution</title><style>'
+    + ':root{--g:#004d40;--gold:#d4af37}*{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;background:#f4f6f5;color:#222;line-height:1.55}'
+    + 'header{background:var(--g);color:#fff;text-align:center;padding:20px 16px;border-bottom:5px solid var(--gold)}header h1{margin:0 0 4px;color:var(--gold);font-size:1.4rem}'
+    + 'main{max-width:760px;margin:0 auto;background:#fff;padding:18px 20px 30px}h2{color:var(--g);border-bottom:2px solid var(--gold);padding-bottom:4px;margin-top:26px}h3{color:var(--g);margin-top:20px}h4{margin-top:16px}'
+    + 'ul{padding-left:22px}.meta{margin-top:30px;padding-top:10px;border-top:1px solid #ddd;color:#666;font-size:.85rem}@media print{header{border:0}a{display:none}}'
+    + '</style></head><body><header><h1>MWEJUSTWO Constitution</h1><div>Mwea East Junior Teachers\u2019 Welfare Organization</div></header><main><p><a href="/">\u2190 Back to the app</a></p>'
+    + constitutionBody(c.text)
+    + '<p class="meta">Version ' + c.version + ' \u00b7 last amended ' + escHtml(String(c.at).slice(0, 10)) + (c.note ? ' \u00b7 ' + escHtml(c.note) : '') + '</p></main></body></html>';
+}
+// Best-effort conversion of the original page into editable text, so the first edit starts from what members already see.
+function htmlToText(html) {
+  let h = String(html).replace(/<!--[\s\S]*?-->/g, '').replace(/<(script|style|head|nav|header|footer)[\s\S]*?<\/\1>/gi, '');
+  const b = /<body[^>]*>([\s\S]*)<\/body>/i.exec(h); if (b) h = b[1];
+  h = h.replace(/<h1[^>]*>([\s\S]*?)<\/h1>/gi, '\n\n# $1\n\n').replace(/<h2[^>]*>([\s\S]*?)<\/h2>/gi, '\n\n## $1\n\n').replace(/<h[3-6][^>]*>([\s\S]*?)<\/h[3-6]>/gi, '\n\n### $1\n\n')
+    .replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, '\n- $1\n').replace(/<(strong|b)\b[^>]*>([\s\S]*?)<\/\1>/gi, '**$2**')
+    .replace(/<\/(p|div|tr|ul|ol|table|section|article)>/gi, '\n\n').replace(/<br\s*\/?>/gi, '\n').replace(/<\/t[dh]>/gi, ' ').replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;|&apos;|&rsquo;|&lsquo;/g, "'").replace(/&ldquo;|&rdquo;/g, '"').replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n))).replace(/&amp;/g, '&');
+  return h.split('\n').map(l => l.replace(/[ \t]+/g, ' ').trim()).join('\n').replace(/\n{3,}/g, '\n\n').replace(/^(- .*)\n\n(?=- )/gm, '$1\n').trim();
+}
+const constitutionSeed = () => { try { return htmlToText(fs.readFileSync(path.join(__dirname, 'public', 'constitution.html'), 'utf8')); } catch { return ''; } };
+const conVersions = () => (db.constitution.current ? [db.constitution.current, ...db.constitution.history.slice().reverse()] : []);
+function saveConstitution(req, text, note) {
+  const c = db.constitution, ld = db.leaders.find(x => x.id === (req.sess && req.sess.lid)), now = new Date().toISOString();
+  if (c.current) c.history.push(c.current);
+  else { const seed = constitutionSeed(); if (seed) c.history.push({ version: 0, at: now, by: '(original page)', note: 'The page as it was before the first change in the app (text extracted)', text: seed }); }
+  c.history = c.history.slice(-100);
+  c.current = { version: (c.current ? c.current.version : 0) + 1, at: now, by: ld ? ld.name : 'Chairman', note, text };
+  audit(req, 'constitution_edit', { version: c.current.version, note }); save(); return c.current;
+}
+const conInput = body => { const text = String(body.text || '').replace(/\r/g, '').trim(), note = String(body.note || '').trim().replace(/[<>]/g, '').slice(0, 200);
+  if (text.length < 50) return { error: 'The constitution text looks too short. Nothing was saved.' }; if (text.length > 200000) return { error: 'The text is too long.' };
+  if (note.length < 5) return { error: 'Add a short note saying what changed and who agreed it (for example, "Amended at the AGM, Article 5").' }; return { text, note }; };
+app.get('/api/constitution', (_, res) => { const c = db.constitution.current; res.json(c ? { edited: true, version: c.version, at: c.at } : { edited: false, version: 0 }); });
+app.get('/api/admin/constitution', admin('chairman'), (_, res) => { const c = db.constitution; res.json({ current: c.current, seed: c.current ? '' : constitutionSeed(), history: c.history.slice().reverse().map(h => ({ version: h.version, at: h.at, by: h.by, note: h.note })) }); });
+app.get('/api/admin/constitution/:v', admin('chairman'), (req, res) => { const v = conVersions().concat(db.constitution.history).find(x => String(x.version) === req.params.v); if (!v) return res.sendStatus(404); res.json({ version: v.version, text: v.text }); });
+app.post('/api/admin/constitution', admin('chairman'), (req, res) => {
+  const r = conInput(req.body); if (r.error) return res.status(400).json({ error: r.error });
+  const cur = db.constitution.current; if (cur && cur.text === r.text) return res.status(400).json({ error: 'No changes to save.' });
+  const c = saveConstitution(req, r.text, r.note); res.json({ ok: true, version: c.version });
+});
+app.post('/api/admin/constitution/restore', admin('chairman'), (req, res) => {
+  const old = db.constitution.history.concat(db.constitution.current ? [db.constitution.current] : []).find(x => String(x.version) === String(req.body.version));
+  if (!old) return res.status(404).json({ error: 'That version was not found.' });
+  if (db.constitution.current && db.constitution.current.text === old.text) return res.status(400).json({ error: 'That is already the current text.' });
+  const c = saveConstitution(req, old.text, 'Restored version ' + old.version); res.json({ ok: true, version: c.version });
+});
+
 // --- Backups (Chairman only): status, back up now, download, restore.
 app.get('/api/admin/backups', admin('chairman'), async (_, res) => {
   try { const list = await backupList(); res.json({ storage: USE_SB ? 'supabase' : 'local', keep: BACKUP_KEEP, lastAutoAt: lastBackupAt ? new Date(lastBackupAt).toISOString() : '', lastError: lastBackupError, backups: list }); }
@@ -804,7 +872,7 @@ app.post('/api/admin/case-requests/:id/reject', admin('chairman', 'vicechair'), 
 
 // --- Manual M-Pesa payments: member pays the welfare number, submits the confirmation code, Chairman approves.
 const PAY = { number: process.env.PAY_NUMBER || '0702681009', name: process.env.PAY_NAME || 'Edwin Njagi' };
-app.get('/api/config', (_, res) => res.json({ ...PAY, cats: LEDGER_CATS, joinRequired: !!db.settings.joinCode }));
+app.get('/api/config', (_, res) => res.json({ ...PAY, cats: LEDGER_CATS, joinRequired: !!db.settings.joinCode, cv: db.constitution.current ? db.constitution.current.version : 0 }));
 app.get('/api/leader/cases', admin('leader'), (_, res) => res.json(db.cases.map(c => ({ id: c.id, title: c.title, status: c.status })).reverse()));
 app.post('/api/pay', (req, res) => {
   if (tooMany('pay:' + clientIp(req), 40, 3600e3) || tooMany('pay:all', 300, 3600e3)) return res.status(429).json({ error: 'Too many payments were submitted just now. Please try again in a while.' });
