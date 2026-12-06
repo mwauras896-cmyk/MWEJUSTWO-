@@ -85,6 +85,19 @@ body{padding-bottom:90px}
 <div class="notice" style="margin-top:8px">Submitted by members, addressed to the Chairperson, Vice Chairperson, or a zone representative. Only the Chairperson or Vice Chairperson can approve — approving sets the levy and due date and publishes it to every member.</div>
 <div class="scroll"><table><tbody id="acr"></tbody></table></div>
 </div>
+<div id="consec" hidden><button id="conToggle" type="button" class="dark" style="margin-top:14px">📜 Constitution</button>
+<div id="conbox" hidden>
+<div class="notice" style="margin-top:8px">Amend the constitution here once the members have agreed the change, for example at the AGM. Every change is saved as a new version with your note, and any earlier version can be brought back. Members see the new text on the Constitution page straight away.</div>
+<p id="constatus" style="font-size:.9rem"></p>
+<button class="sm rbtn" id="conEdit">✏️ Edit the constitution</button><button class="sm rbtn" id="conView">👁 View as members see it</button>
+<div id="conform" hidden>
+<div class="notice" style="margin-top:8px">Formatting: start a line with <b>#</b> for a heading (<b>##</b> for a smaller one), start a line with <b>-</b> for a bullet, leave a blank line between paragraphs, and put <b>**double stars**</b> around words to make them bold.</div>
+<textarea id="context" rows="18" style="width:100%;padding:10px;border:1px solid #ccc;border-radius:6px;font-family:inherit;font-size:.95rem"></textarea>
+<label>What changed, and who agreed it? (required)</label><input id="connote" placeholder="e.g. Amended at the AGM of 10 Jan 2027: Article 5, payout amounts">
+<button id="conSave">Save as a new version</button><button class="dark" id="conCancel">Cancel</button>
+</div>
+<b style="display:block;margin-top:12px">Versions</b><div class="scroll"><table><tbody id="conlist"></tbody></table></div>
+</div></div>
 <div id="jsec" hidden><b style="display:block;margin-top:14px">Registration code</b>
 <div class="notice" style="margin-top:8px">New members must type this code to register. Share it only in your members' WhatsApp group. With no code, anyone who has the web address can register.</div>
 <p id="jstatus" style="font-size:.9rem"></p>
@@ -170,7 +183,7 @@ async function loadAdmin() {
   try {
     const chair = role === 'chairman', canApprove = chair || role === 'vicechair';
     const [m, p, cs, L, cr] = await Promise.all([chair ? api('/api/admin/members') : [], api('/api/admin/payments'), api('/api/admin/cases'), chair ? api('/api/admin/leaders') : [], canApprove ? api('/api/admin/case-requests') : []]);
-    adminMembers = m; adminLeaders = L; adminCases = cs; adminPays = p; $('psec').hidden = !chair; $('bsec').hidden = !chair; $('jsec').hidden = !chair; if (chair) loadJoin(); if (chair && !$('bbox').hidden) loadBackups(); if (chair && !$('pbox').hidden) renderPurge(); $('osec').hidden = !chair; $('ao').innerHTML = L.map(officialRow).join('');
+    adminMembers = m; adminLeaders = L; adminCases = cs; adminPays = p; $('psec').hidden = !chair; $('bsec').hidden = !chair; $('jsec').hidden = !chair; if (chair) loadJoin(); $('consec').hidden = !chair; if (chair && !$('conbox').hidden) loadCon(); if (chair && !$('bbox').hidden) loadBackups(); if (chair && !$('pbox').hidden) renderPurge(); $('osec').hidden = !chair; $('ao').innerHTML = L.map(officialRow).join('');
     $('rsec').hidden = !chair;
     $('crsec').hidden = !canApprove;
     if (canApprove) {
@@ -266,7 +279,7 @@ $('addL').onclick = () => openForm('Add official', [{ k: 'name', label: 'Full na
 window.del = id => confirm('Permanently delete this member record and their ID photos? Use Dismiss instead if they were a real member.\n\nA safety copy of the records is saved first, but ID photos cannot be recovered.') && api(`/api/admin/members/${id}`, { method: 'DELETE' }).then(() => { loadAdmin(); loadDir(); }).catch(e => toast(e.message, false));
 $('unlock').onclick = e => act(e.target, async () => { const d = await api('/api/admin/login', { method: 'POST', body: JSON.stringify({ pin: $('pin').value }) }); tok = d.token; role = d.role; sessionStorage.setItem('tok', tok); sessionStorage.setItem('role', role); $('pin').value = ''; await loadAdmin(); });
 $('logout').onclick = () => { sessionStorage.clear(); tok = role = null; $('lock').hidden = false; $('panel').hidden = true; };
-api('/api/config').then(c => { $('rjwrap').hidden = !c.joinRequired; $('payNo').textContent = c.number; $('payName').textContent = c.name; }).catch(() => {});
+api('/api/config').then(c => { cv = c.cv || 0; $('rjwrap').hidden = !c.joinRequired; $('payNo').textContent = c.number; $('payName').textContent = c.name; }).catch(() => {});
 $('regToggle').onclick = () => {
   const box = $('regBox');
   box.hidden = !box.hidden;
@@ -359,6 +372,29 @@ $('prIds').onclick = async () => {
     if (w) setTimeout(() => w.print(), 500); // give images a moment to paint before print
   } catch { toast('Could not load one or more ID photos.', false); }
 };
+
+// --- Constitution (Chairman only).
+let cv = 0, conData = null;
+function openConstitution() { location.href = '/constitution.html' + (cv ? '?v=' + cv : ''); }
+async function loadCon() {
+  try {
+    conData = await api('/api/admin/constitution'); const c = conData.current;
+    $('constatus').innerHTML = c ? 'Version <b>' + c.version + '</b> · amended <b>' + esc(c.at.slice(0, 10)) + '</b> by ' + esc(c.by) + '<br><small>' + esc(c.note) + '</small>' : 'Members are seeing the <b>original</b> Constitution page. Press Edit to start amending it.';
+    const list = (c ? [c] : []).concat(conData.history);
+    $('conlist').innerHTML = list.map(v => '<tr><td><b>Version ' + v.version + '</b> · ' + esc(v.at.slice(0, 10)) + '<br><small>' + esc(v.by) + ': ' + esc(v.note) + '</small></td><td>' + (c && v.version === c.version ? 'Current' : '<button class="sm" onclick="conLoad(' + v.version + ')">Load</button><button class="sm dark" onclick="conRestore(' + v.version + ')">Restore</button>') + '</td></tr>').join('') || '<tr><td>No saved versions yet.</td></tr>';
+  } catch (e) { $('constatus').textContent = e.message; }
+}
+$('conEdit').onclick = () => { $('context').value = conData && conData.current ? conData.current.text : (conData ? conData.seed : ''); $('connote').value = ''; $('conform').hidden = false; $('context').scrollIntoView(); if (conData && !conData.current) toast('This is the text of the current page. Check it carefully, because it was converted automatically.'); };
+$('conCancel').onclick = () => { $('conform').hidden = true; };
+$('conView').onclick = () => window.open('/constitution.html' + (cv ? '?v=' + cv : ''), '_blank');
+$('conSave').onclick = e => act(e.target, async () => {
+  if ($('connote').value.trim().length < 5) throw new Error('Add a short note saying what changed and who agreed it.');
+  const r = await api('/api/admin/constitution', { method: 'POST', body: JSON.stringify({ text: $('context').value, note: $('connote').value }) });
+  cv = r.version; toast('Saved as version ' + r.version + '. Members see it now.'); $('conform').hidden = true; loadCon();
+});
+window.conLoad = v => api('/api/admin/constitution/' + v).then(r => { $('context').value = r.text; $('connote').value = ''; $('conform').hidden = false; $('context').scrollIntoView(); toast('Version ' + v + ' loaded. Review it, add a note and save to make it current.'); }).catch(e => toast(e.message, false));
+window.conRestore = v => confirm('Bring back version ' + v + ' as the current constitution? It is saved as a new version, so nothing is lost.') && api('/api/admin/constitution/restore', { method: 'POST', body: JSON.stringify({ version: v }) }).then(r => { cv = r.version; toast('Restored as version ' + r.version + '.'); loadCon(); }).catch(e => toast(e.message, false));
+$('conToggle').onclick = () => { const b = $('conbox'); b.hidden = !b.hidden; $('conToggle').textContent = b.hidden ? '📜 Constitution' : '✖ Close'; if (!b.hidden) loadCon(); };
 
 // --- Registration code (Chairman only).
 async function loadJoin() { try { const d = await api('/api/admin/settings'); $('jstatus').innerHTML = d.joinCode ? 'Code is ON: <b>' + esc(d.joinCode) + '</b>' : '<b>No code is set. Anyone with the web address can register.</b>'; } catch (e) { $('jstatus').textContent = e.message; } }
