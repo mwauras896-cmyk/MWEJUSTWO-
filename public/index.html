@@ -103,7 +103,7 @@ nav.on{display:flex}nav button{border:0;background:none;font-size:.75rem;color:#
     <div id="glance" class="stats"><div class="notice" style="grid-column:1/-1">Loading…</div></div>
 
     <div style="margin:18px 0 6px;font-weight:700;font-size:1.05rem">Quick links</div>
-    <button class="btn ghost" style="text-decoration:none;background:#fff;color:var(--g);text-align:left" onclick="location.href='/constitution.html'">📜 Our Constitution</button>
+    <button class="btn ghost" style="text-decoration:none;background:#fff;color:var(--g);text-align:left" onclick="openConstitution()">📜 Our Constitution</button>
     <button class="btn ghost" style="text-decoration:none;background:#fff;color:var(--g);text-align:left" onclick="location.href='/leaders.html'">📢 Post a notice</button>
   </div>
 </div> 
@@ -214,7 +214,7 @@ nav.on{display:flex}nav button{border:0;background:none;font-size:.75rem;color:#
       <button data-go="pay"><span>💵</span>Contribute</button>
       <button data-go="submit"><span>📝</span>Report</button>
       <button data-go="acct"><span>💰</span>Accounts<b class="newb" id="ba" hidden>NEW</b></button>
-      <button onclick="location.href='/constitution.html'"><span>📜</span>Constitution</button>
+      <button onclick="openConstitution()"><span>📜</span>Constitution</button>
     </div>
   </div>
   <div class="dots"><b>●</b> ○ ○</div>
@@ -375,7 +375,7 @@ nav.on{display:flex}nav button{border:0;background:none;font-size:.75rem;color:#
   <button data-go="staff"><span>🏠</span>Home</button>
   <button onclick="location.href='/leaders.html'"><span>📝</span>Desk</button>
   <button id="snOff" hidden onclick="location.href='/officials.html'"><span>👥</span>Officials</button>
-  <button onclick="location.href='/constitution.html'"><span>📜</span>Constitution</button>
+  <button onclick="openConstitution()"><span>📜</span>Constitution</button>
   <button data-go="help"><span>🎧</span>Help</button>
 </nav>
 
@@ -427,6 +427,8 @@ async function act(b, f) {
 } 
 
 const post = (p, b) => api(p, { method: 'POST', body: JSON.stringify(b) }); 
+let cv = 0; 
+function openConstitution() { location.href = '/constitution.html' + (cv ? '?v=' + cv : ''); } 
 const getCases = () => cred ? post('/api/cases/list', cred) : api('/api/cases'); 
 
 function go(v, fromPop) { 
@@ -821,6 +823,7 @@ $('dirToggle').onclick = () => {
 if ($('q')) $('q').oninput = drawDir; 
 
 api('/api/config').then(c => { 
+  cv = c.cv || 0; 
   $('rjwrap').hidden = !c.joinRequired; 
   if (c.number) {
     $('payNo').textContent = c.number; 
