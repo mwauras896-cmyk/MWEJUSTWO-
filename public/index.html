@@ -795,7 +795,7 @@ async function loadDir() {
 
 function drawDir() { 
   const q = $('q').value.toLowerCase(); 
-  const r = members.filter(m => (m.name + m.school).toLowerCase().includes(q)); 
+  const r = members.slice().reverse().filter(m => (m.name + m.school).toLowerCase().includes(q)); 
   $('dlist').innerHTML = r.map(m => `<div class="row"><div><b>${esc(m.name)}</b><br><small>${esc(m.school)}${m.zone ? ' · ' + esc(m.zone) : ''}</small></div><span class="badge ${m.status}">${m.status}</span></div>`).join('') || 'No members found.'; 
 } 
 
